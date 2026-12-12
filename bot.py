@@ -1,5 +1,6 @@
-# ULTIMATE ROBOT V5 - SMART - NIFTY + BANKNIFTY + GOLD + SILVER + BTC + ETH
-# SMART: India VIX + NSE PCR (Real OI) + News Sentiment (X/Twitter replacement) + Delta/Gamma + OI Proxy
+# ULTIMATE ROBOT V6 - SMART + OPENING RANGE (OR)
+# NIFTY + BANKNIFTY + GOLD + SILVER + BTC + ETH
+# SMART: VIX + NSE PCR (Real OI) + News Sentiment + Delta/Gamma + OI Proxy + OR 9:15-9:30 + Volume 1.5x
 # GitHub Secrets Version - No TOKEN here
 
 import os
@@ -10,7 +11,7 @@ import ta
 import xml.etree.ElementTree as ET
 from datetime import datetime, timedelta, timezone
 
-print("Ultimate Robot V5 SMART starting...")
+print("Ultimate Robot V6 SMART + OR starting...")
 
 TELEGRAM_BOT_TOKEN = os.getenv("TELEGRAM_TOKEN")
 TELEGRAM_CHAT_ID = os.getenv("TELEGRAM_CHAT_ID")
@@ -30,7 +31,7 @@ def send(msg):
     except Exception as e:
         print("Telegram fail:", e)
 
-# ================= SMART DATA V5 =================
+# ================= SMART DATA V5/V6 =================
 def get_india_vix():
     try:
         df = yf.download("^INDIAVIX", period="2d", interval="1d", auto_adjust=True, progress=False)
@@ -84,8 +85,6 @@ def get_news_sentiment(query="NIFTY"):
         return 0, []
 
 def get_fii_dii():
-    # FII/DII from NSE - May fail in GitHub, fallback neutral
-    # We try NSE FII/DII API, if fails return 0
     try:
         url = "https://www.nseindia.com/api/fiidii-trade-date"
         req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0", "Accept": "application/json"})
@@ -96,6 +95,54 @@ def get_fii_dii():
     except Exception as e:
         print(f"FII/DII NSE blocked, skipping: {e}")
         return "Neutral (NSE blocked)"
+
+# ================= OPENING RANGE V6 =================
+def get_opening_range(df, name):
+    # OR = 9:15 to 9:30 IST - First 3 candles of 5-min chart
+    try:
+        df_or = df.copy()
+        # Get today's date from last candle
+        today = df_or.index[-1].date()
+        df_today = df_or[df_or.index.date == today]
+        
+        # OR candles: 9:15, 9:20, 9:25 - minute 15 to <30
+        or_candles = df_today[(df_today.index.hour == 9) & (df_today.index.minute >= 15) & (df_today.index.minute < 30)]
+        
+        if len(or_candles) < 2:
+            print(f"OR {name}: Not formed yet - only {len(or_candles)} candles, before 9:30")
+            return None
+        
+        or_high = float(or_candles['High'].max())
+        or_low = float(or_candles['Low'].min())
+        
+        # Volume check: 9:30 candle vs 9:15 candle
+        candle_915 = df_today[(df_today.index.hour == 9) & (df_today.index.minute == 15)]
+        candle_930 = df_today[(df_today.index.hour == 9) & (df_today.index.minute == 30)]
+        
+        vol_915 = float(candle_915['Volume'].iloc[0]) if len(candle_915) > 0 else 0
+        vol_930 = float(candle_930['Volume'].iloc[0]) if len(candle_930) > 0 else 0
+        
+        volume_ok = vol_930 > vol_915 * 1.5 if vol_915 > 0 else False
+        volume_ratio = round(vol_930 / vol_915, 2) if vol_915 > 0 else 0
+        
+        formed = len(or_candles) >= 3
+        
+        print(f"OR {name} Today {today}: High {or_high:.2f} Low {or_low:.2f} Range {or_high-or_low:.2f} Formed={formed}")
+        print(f"  Vol 9:15 {vol_915:.0f} Vol 9:30 {vol_930:.0f} Ratio {volume_ratio}x Volume OK (1.5x)? {volume_ok}")
+        
+        return {
+            'high': or_high,
+            'low': or_low,
+            'range': or_high - or_low,
+            'vol_915': vol_915,
+            'vol_930': vol_930,
+            'volume_ratio': volume_ratio,
+            'volume_ok': volume_ok,
+            'formed': formed
+        }
+    except Exception as e:
+        print(f"OR failed for {name}: {e}")
+        return None
 
 # ================= BLACK-SCHOLES =================
 def black_scholes_greeks(S, K, T=0.01, r=0.06, sigma=0.15, option_type="CE"):
@@ -128,7 +175,7 @@ def check_market(name, symbol, step=50, is_option=False, smart_data=None):
         df['VWAP'] = (df['Close']*df['Volume']).cumsum()/df['Volume'].cumsum()
         df = df.dropna()
         if len(df) < 10:
-            return f"{name}: Market Closed - No Data"
+            return f"{name}: Market Closed - No Data", None
 
         price = float(df['Close'].iloc[-1])
         rsi = float(df['RSI'].iloc[-1])
@@ -152,7 +199,7 @@ def check_market(name, symbol, step=50, is_option=False, smart_data=None):
         if is_option:
             print(f"  Strike {strike} Delta CE {delta_ce} Gamma {gamma_ce} | Delta PE {delta_pe} Gamma {gamma_pe}")
 
-        # ---- SMART FILTER V5 - Only for NIFTY / BANKNIFTY ----
+        # ---- SMART FILTER V5 ----
         vix = pcr = news_score = None
         smart_block_reason = ""
         if is_option and smart_data:
@@ -161,18 +208,30 @@ def check_market(name, symbol, step=50, is_option=False, smart_data=None):
             news_score = smart_data.get('news_score', 0)
             print(f"  SMART: VIX {vix:.2f} | PCR {pcr:.2f} | News Score {news_score}")
 
-            # VIX: >20 = Too scared, don't trade options
             if vix > 20:
                 smart_block_reason = f"VIX {vix:.1f} Too High - Market Scared"
-            # PCR: >1.3 or <0.6 = Too extreme
             elif pcr > 1.35 or pcr < 0.60:
                 smart_block_reason = f"PCR {pcr:.2f} Too Extreme"
-            # News very negative + trying to BUY CE = Block
-            # We check this after trend, so just store for now
 
             if smart_block_reason:
                 print(f"  SMART BLOCKED: {smart_block_reason}")
-                return f"{name}: WAIT ({smart_block_reason})"
+                return f"{name}: WAIT ({smart_block_reason})", None
+
+        # ---- OPENING RANGE V6 ----
+        or_data = None
+        or_breakout = "NO_OR"
+        if is_option:
+            or_data = get_opening_range(df, name)
+            if or_data and or_data['formed']:
+                if price > or_data['high']:
+                    or_breakout = "ABOVE"
+                elif price < or_data['low']:
+                    or_breakout = "BELOW"
+                else:
+                    or_breakout = "INSIDE"
+                print(f"  OR Breakout: {or_breakout} Price {price:.2f} vs OR High {or_data['high']:.2f} Low {or_data['low']:.2f}")
+            elif or_data and not or_data['formed']:
+                print(f"  OR not formed yet - Before 9:30, waiting for 3 candles")
 
         trend_up = price > vwap and ema9 > ema21 and macd > 0
         trend_down = price < vwap and ema9 < ema21 and macd < 0
@@ -185,7 +244,6 @@ def check_market(name, symbol, step=50, is_option=False, smart_data=None):
         else:
             delta_ok_up = delta_ok_down = True
 
-        # News filter: If news very negative (-3 or less) and trend up, reduce confidence - force WAIT for CE
         news_block_ce = False
         news_block_pe = False
         if is_option and smart_data:
@@ -195,13 +253,28 @@ def check_market(name, symbol, step=50, is_option=False, smart_data=None):
             if ns >= 3 and trend_down:
                 news_block_pe = True
 
-        if trend_up and rsi_up_ok and oi_proxy_up and iv_ok and delta_ok_up and not news_block_ce:
+        # V6: OR Logic
+        or_ok_up = (or_breakout == "ABOVE" and or_data and or_data['volume_ok']) if or_data and or_data['formed'] else True
+        or_ok_down = (or_breakout == "BELOW" and or_data and or_data['volume_ok']) if or_data and or_data['formed'] else True
+        
+        # If OR formed but price INSIDE OR, force WAIT
+        if or_data and or_data['formed'] and or_breakout == "INSIDE":
+            print(f"  Price INSIDE OR - WAIT, no breakout yet")
+            or_text_short = f"Inside OR {or_data['low']:.0f}-{or_data['high']:.0f}"
+            return f"{name}: WAIT ({or_text_short})", or_data
+
+        # If OR formed but Volume NOT 1.5x, breakout is weak - force WAIT for options
+        if or_data and or_data['formed'] and or_breakout in ["ABOVE", "BELOW"] and not or_data['volume_ok']:
+            print(f"  OR Breakout {or_breakout} but Volume weak {or_data['volume_ratio']}x < 1.5x - WAIT, fake breakout?")
+            return f"{name}: WAIT (OR {or_breakout} but Vol {or_data['volume_ratio']}x < 1.5x - Weak)", or_data
+
+        if trend_up and rsi_up_ok and oi_proxy_up and iv_ok and delta_ok_up and not news_block_ce and or_ok_up:
             signal = "BUY CE" if is_option else "BUY"
             option = f"{name} {strike} CE" if is_option else f"{name} LONG"
             sl = price - atr*1.0
             target = price + atr*1.5
             delta_use, gamma_use = (delta_ce, gamma_ce) if is_option else (0,0)
-        elif trend_down and rsi_down_ok and oi_proxy_up and iv_ok and delta_ok_down and not news_block_pe:
+        elif trend_down and rsi_down_ok and oi_proxy_up and iv_ok and delta_ok_down and not news_block_pe and or_ok_down:
             signal = "BUY PE" if is_option else "SELL / SHORT"
             option = f"{name} {strike} PE" if is_option else f"{name} SHORT"
             sl = price + atr*1.0
@@ -219,16 +292,22 @@ def check_market(name, symbol, step=50, is_option=False, smart_data=None):
 
         if signal != "WAIT":
             if is_option:
-                msg = f"⚡ SMART V5 {signal}\n{name} Spot: {price:.2f}\nBuy: {option}\n1 Lot Only | Paper Trade\nSpot SL: {sl:.2f} | Target: {target:.2f}\nDelta: {delta_use} | Gamma: {gamma_use}\nOI Proxy: Vol +{oi_change_pct}% ✅\nVIX: {vix:.1f} (Calm ✅) | PCR: {pcr:.2f} (Normal ✅) | News: {news_score} ✅\nRSI: {rsi:.1f} | MACD: {macd:.2f} | IV: {volatility:.2f}%\nExit by 3:15 PM"
+                if or_data and or_data['formed']:
+                    or_text = f"\nOR 9:15-9:30: High {or_data['high']:.2f} Low {or_data['low']:.2f}\nOR Breakout: {or_breakout} ✅ | Vol 9:30 {or_data['vol_930']:.0f} vs 9:15 {or_data['vol_915']:.0f} = {or_data['volume_ratio']}x ✅"
+                else:
+                    or_text = "\nOR: Not Formed Yet (Before 9:30)"
+                msg = f"⚡ SMART V6 {signal}\n{name} Spot: {price:.2f}\nBuy: {option}\n1 Lot Only | Paper Trade\nSpot SL: {sl:.2f} | Target: {target:.2f}\nDelta: {delta_use} | Gamma: {gamma_use}\nOI Proxy: Vol +{oi_change_pct}% ✅\nVIX: {vix:.1f} | PCR: {pcr:.2f} | News: {news_score} ✅{or_text}\nRSI: {rsi:.1f} | MACD: {macd:.2f} | IV: {volatility:.2f}%\nExit by 3:15 PM"
             else:
                 msg = f"⚡ {signal} {name}\nPrice: {price:.2f}\nTrade: {option}\nSL: {sl:.2f} | Target: {target:.2f}\nOI Proxy: Vol +{oi_change_pct}% | RSI: {rsi:.1f} | MACD: {macd:.2f}"
             send(msg)
-            return f"{name}: {signal} {option} Delta {delta_use} VIX {vix if vix else ''} PCR {pcr if pcr else ''}"
+            return f"{name}: {signal} {option} Delta {delta_use} VIX {vix if vix else ''} PCR {pcr if pcr else ''}", or_data
         else:
-            return f"{name}: WAIT"
+            return f"{name}: WAIT", or_data
     except Exception as e:
         print(f"{name} error: {e}")
-        return f"{name}: ERROR"
+        import traceback
+        traceback.print_exc()
+        return f"{name}: ERROR", None
 
 # ================= RUN =================
 print("--- Fetching SMART Data (VIX + PCR + News) ---")
@@ -239,25 +318,50 @@ news_bank, _ = get_news_sentiment("BANK NIFTY")
 fii_status = get_fii_dii()
 
 smart_nifty = {'vix': vix, 'pcr': pcr_nifty, 'news_score': news_nifty}
-# For BANKNIFTY, use same VIX, but its own PCR
 pcr_bank, _, _ = get_pcr_nse("BANKNIFTY")
 smart_bank = {'vix': vix, 'pcr': pcr_bank, 'news_score': news_bank}
 
 print(f"SMART Summary: VIX {vix} | NIFTY PCR {pcr_nifty} News {news_nifty} | BANK PCR {pcr_bank} News {news_bank} | FII {fii_status}")
 
-print("--- SCANNING 6 MARKETS V5 ---")
+print("--- SCANNING 6 MARKETS V6 ---")
 results = []
-results.append(check_market("NIFTY", "^NSEI", step=50, is_option=True, smart_data=smart_nifty))
-results.append(check_market("BANKNIFTY", "^NSEBANK", step=100, is_option=True, smart_data=smart_bank))
-results.append(check_market("GOLD", "GC=F", is_option=False))
-results.append(check_market("SILVER", "SI=F", is_option=False))
-results.append(check_market("BTC", "BTC-USD", is_option=False))
-results.append(check_market("ETH", "ETH-USD", is_option=False))
+or_nifty = None
+or_bank = None
+
+res_nifty, or_nifty = check_market("NIFTY", "^NSEI", step=50, is_option=True, smart_data=smart_nifty)
+results.append(res_nifty)
+res_bank, or_bank = check_market("BANKNIFTY", "^NSEBANK", step=100, is_option=True, smart_data=smart_bank)
+results.append(res_bank)
+
+res_gold, _ = check_market("GOLD", "GC=F", is_option=False)
+results.append(res_gold)
+res_silver, _ = check_market("SILVER", "SI=F", is_option=False)
+results.append(res_silver)
+res_btc, _ = check_market("BTC", "BTC-USD", is_option=False)
+results.append(res_btc)
+res_eth, _ = check_market("ETH", "ETH-USD", is_option=False)
+results.append(res_eth)
 
 ist = timezone(timedelta(hours=5, minutes=30))
 now_ist = datetime.now(ist).strftime("%d %b %Y %I:%M %p IST")
 
-summary = f"✅ SMART V5 Robot Done - {now_ist}\nVIX: {vix:.1f} | NIFTY PCR: {pcr_nifty:.2f} | BANK PCR: {pcr_bank:.2f} | News NIFTY: {news_nifty}\n" + "\n".join(results) + "\nIf all WAIT = NO TRADE. Don't force."
+# OR Summary for Telegram
+or_summary = ""
+if or_nifty and or_nifty['formed']:
+    or_summary += f"\n📊 NIFTY OR: High {or_nifty['high']:.2f} Low {or_nifty['low']:.2f} Range {or_nifty['range']:.2f} | Vol 9:30 {or_nifty['vol_930']:.0f} vs 9:15 {or_nifty['vol_915']:.0f} = {or_nifty['volume_ratio']}x {'✅' if or_nifty['volume_ok'] else '❌ Weak'}"
+elif or_nifty and not or_nifty['formed']:
+    or_summary += f"\n📊 NIFTY OR: Not Formed Yet (Before 9:30)"
+else:
+    or_summary += f"\n📊 NIFTY OR: No Data (Weekend / Market Closed)"
+
+if or_bank and or_bank['formed']:
+    or_summary += f"\n📊 BANK OR: High {or_bank['high']:.2f} Low {or_bank['low']:.2f} Range {or_bank['range']:.2f} | Vol 9:30 {or_bank['vol_930']:.0f} vs 9:15 {or_bank['vol_915']:.0f} = {or_bank['volume_ratio']}x {'✅' if or_bank['volume_ok'] else '❌ Weak'}"
+elif or_bank and not or_bank['formed']:
+    or_summary += f"\n📊 BANK OR: Not Formed Yet (Before 9:30)"
+else:
+    or_summary += f"\n📊 BANK OR: No Data (Weekend / Market Closed)"
+
+summary = f"✅ SMART V6 Robot Done - {now_ist}\nVIX: {vix:.1f} | NIFTY PCR: {pcr_nifty:.2f} | BANK PCR: {pcr_bank:.2f} | News NIFTY: {news_nifty}{or_summary}\n" + "\n".join(results) + "\nIf all WAIT = NO TRADE. Don't force."
 print("\n" + summary)
 send(summary)
 print("Done!")
