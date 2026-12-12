@@ -1,5 +1,5 @@
 # ULTIMATE ROBOT V6 - SMART + OPENING RANGE (OR)
-# NIFTY + BANKNIFTY + GOLD + SILVER + BTC + ETH
+# NIFTY + BANKNIFTY + GOLD + SILVER + BTC + ETH + SOL
 # SMART: VIX + NSE PCR (Real OI) + News Sentiment + Delta/Gamma + OI Proxy + OR 9:15-9:30 + Volume 1.5x
 # GitHub Secrets Version - No TOKEN here
 
