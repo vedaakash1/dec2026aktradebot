@@ -13,14 +13,23 @@ def send_msg(t):
 
 def main():
     nifty = yf.Ticker("^NSEI")
-    hist = nifty.history(period="2d")
+        hist = nifty.history(period="5d")
+    if hasattr(hist.columns, "nlevels") and hist.columns.nlevels > 1:
+        hist.columns = hist.columns.get_level_values(0)
     spot = float(hist["Close"].iloc[-1])
     prev_close = float(hist["Close"].iloc[-2]) if len(hist) > 1 else spot
     change = spot - prev_close
     change_pct = change / prev_close * 100 if prev_close else 0
-    vix_df = yf.download("^INDIAVIX", period="1y", interval="1d", progress=False, auto_adjust=False)
-    vix = float(vix_df["Close"].iloc[-1])
-    vix_min, vix_max = float(vix_df["Close"].min()), float(vix_df["Close"].max())
+        vix_df = yf.download("^INDIAVIX", period="1y", interval="1d", progress=False, auto_adjust=False)
+    # FIX: Flatten Yahoo double columns, else float() fails
+    if hasattr(vix_df.columns, "nlevels") and vix_df.columns.nlevels > 1:
+        vix_df.columns = vix_df.columns.get_level_values(0)
+    # FIX: Use .squeeze() to make sure it's a single number, not Series
+    vix_close = vix_df["Close"]
+    if hasattr(vix_close, "squeeze"):
+        vix_close = vix_close.squeeze()
+    vix = float(vix_close.iloc[-1])
+    vix_min, vix_max = float(vix_close.min()), float(vix_close.max())
     iv_rank = (vix - vix_min) / (vix_max - vix_min) * 100 if vix_max != vix_min else 50
     daily_move = spot * (vix/100) * math.sqrt(1/365)
     weekly_move = spot * (vix/100) * math.sqrt(7/365)
