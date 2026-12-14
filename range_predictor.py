@@ -1,4 +1,4 @@
-# V9.3 DAILY - Range Predictor - Mon-Fri 10 AM - FINAL FIXED
+# V9.3 DAILY - Range Predictor - Mon-Fri 10 AM - TUESDAY EXPIRY FIXED
 import yfinance as yf
 import math
 import requests
@@ -44,7 +44,15 @@ def main():
         vix = 14.0
         iv_rank = 50.0
     daily_move = spot * (vix / 100) * math.sqrt(1 / 365)
-    weekly_move = spot * (vix / 100) * math.sqrt(7 / 365)
+    # FIX: NIFTY Weekly Expiry is TUESDAY
+    # Monday=0, Tuesday=1, Wed=2, Thu=3, Fri=4, Sat=5, Sun=6
+    weekday = datetime.now().weekday()
+    days_to_expiry_map = {0: 1, 1: 0, 2: 6, 3: 5, 4: 4, 5: 3, 6: 2}
+    days_to_expiry = days_to_expiry_map.get(weekday, 1)
+    if days_to_expiry == 0:
+        days_to_expiry = 1
+    weekly_move = spot * (vix / 100) * math.sqrt(days_to_expiry / 365)
+    expiry_text = f"Next Weekly Expiry: Tuesday ({days_to_expiry} day(s) left)"
     daily_low = spot - daily_move
     daily_high = spot + daily_move
     weekly_low = spot - weekly_move
@@ -71,7 +79,7 @@ def main():
         max_ce = round((spot + 600) / 100) * 100
         max_pe = round((spot - 600) / 100) * 100
         pcr = 1.0
-        coi_note = "Option Chain Not Available on Yahoo (Sunday) - Using VIX Range Only"
+        coi_note = "Option Chain Not Available on Yahoo - Using VIX Range Only"
     final_daily_low = round((daily_low + max_pe) / 2 / 100) * 100
     final_daily_high = round((daily_high + max_ce) / 2 / 100) * 100
     sd15_low = spot - weekly_move * 1.5
@@ -93,6 +101,7 @@ def main():
     msg = f"""📊 V9.3 DAILY RANGE - {datetime.now().strftime('%a %d %b, 10:00 AM')}
 NIFTY: {spot:.0f} ({change:+.0f} / {change_pct:+.2f}% vs Yesterday) | VIX: {vix:.1f} | IV Rank: {iv_rank:.0f}% | PCR: {pcr:.2f}
 {trend}
+{expiry_text}
 
 📅 TODAY'S DAILY RANGE:
 VIX Daily Move: +/- {daily_move:.0f} pts
@@ -100,7 +109,7 @@ Daily Range: {daily_low:.0f} - {daily_high:.0f}
 OI Walls: {max_pe} PUT - {max_ce} CALL
 ✅ FINAL DAILY RANGE: {final_daily_low} - {final_daily_high}
 
-📆 WEEKLY RANGE:
+📆 WEEKLY RANGE (To Tuesday Expiry):
 VIX Weekly Move: +/- {weekly_move:.0f} pts
 Weekly Range: {weekly_low:.0f} - {weekly_high:.0f}
 1.5 SD Range: {sd15_low:.0f} - {sd15_high:.0f}
@@ -113,7 +122,7 @@ ATM Straddle: ₹{straddle:.0f} | Max Pain ~{atm}
 
 {decision}
 ⚡ TRACKING: Save daily. Shrinking 3 days = Stuck = Sell. Expanding = Don't Sell.
-Exit: 50-60% Profit, Close Wed EOD if Weekly, Close 3 PM if Daily.
+Exit: 50-60% Profit, Close Tuesday 3 PM if Weekly Expiry, Close 3 PM if Daily.
 ⛔ SKIP if RBI / Budget / CPI / FOMC Today"""
     send_msg(msg)
 
